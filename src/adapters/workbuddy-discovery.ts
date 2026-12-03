@@ -10,20 +10,96 @@ export interface WorkBuddyBinaryInfo {
   cliPath: string;
   isNodeScript: boolean;
   forceLiteWbBundle: boolean;
+  supportsInteractiveTui: boolean;
   configDir?: string;
   source: string;
 }
 
-function inspectCandidateCli(cliPath: string, source: string): WorkBuddyBinaryInfo | null {
-  if (!fs.existsSync(cliPath)) return null;
+/**
+ * Resolves a Windows npm `.cmd` shim (e.g. `...\npm\codebuddy.cmd`) to its underlying
+ * Node.js entrypoint script so we can spawn `node <script>` directly with `shell: false`,
+ * avoiding cmd.exe quoting issues and the 8191-char command line limit.
+ */
+function resolveWindowsNpmShim(shimPath: string): string | null {
+  const dir = path.dirname(shimPath);
+  const pkgDir = path.join(dir, 'node_modules', '@tencent-ai', 'codebuddy-code');
+  const pkgJsonPath = path.join(pkgDir, 'package.json');
+  if (fs.existsSync(pkgJsonPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
+        bin?: string | Record<string, string>;
+      };
+      const relBin =
+        typeof pkg.bin === 'string'
+          ? pkg.bin
+          : pkg.bin?.codebuddy ?? pkg.bin?.cbc ?? Object.values(pkg.bin ?? {})[0];
+      if (relBin) {
+        const resolved = path.resolve(pkgDir, relBin);
+        if (fs.existsSync(resolved)) return resolved;
+      }
+    } catch {
+      // Fallback below
+    }
+  }
 
-  const isNodeScript =
-    cliPath.endsWith('.mjs') ||
-    cliPath.endsWith('.cjs') ||
-    cliPath.endsWith('.js') ||
-    path.basename(cliPath) === 'codebuddy';
+  // Fallback: inspect .cmd shim for node script path
+  if (shimPath.toLowerCase().endsWith('.cmd') && fs.existsSync(shimPath)) {
+    try {
+      const content = fs.readFileSync(shimPath, 'utf8');
+      const match = content.match(/"%dp0%\\([^"]+?)"/i);
+      if (match?.[1]) {
+        const resolved = path.resolve(dir, match[1]);
+        if (fs.existsSync(resolved)) return resolved;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
 
-  // WorkBuddy 5.11.3+ bundles dist/codebuddy-lite-wb.mjs instead of dist/codebuddy
+function isJsShebangOrScript(filePath: string): boolean {
+  if (/\.(mjs|cjs|js)$/i.test(filePath)) return true;
+  if (/\.(exe|cmd|bat)$/i.test(filePath)) return false;
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(128);
+    const bytes = fs.readSync(fd, buf, 0, 128, 0);
+    fs.closeSync(fd);
+    const head = buf.subarray(0, bytes).toString('utf8');
+    if (head.startsWith('#!/bin/sh') || head.startsWith('#!/usr/bin/env sh')) {
+      return false;
+    }
+    if (head.includes('node') || path.basename(filePath) === 'codebuddy') {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function inspectCandidateCli(
+  rawCliPath: string,
+  source: string,
+  isDesktopBundled: boolean,
+): WorkBuddyBinaryInfo | null {
+  if (!fs.existsSync(rawCliPath)) return null;
+
+  let cliPath = rawCliPath;
+  if (
+    process.platform === 'win32' &&
+    (cliPath.toLowerCase().endsWith('.cmd') || !isJsShebangOrScript(cliPath))
+  ) {
+    const unwrapped = resolveWindowsNpmShim(cliPath);
+    if (unwrapped) {
+      cliPath = unwrapped;
+    }
+  }
+
+  const isNodeScript = isJsShebangOrScript(cliPath);
+
+  // WorkBuddy Desktop 5.11.3+ bundles dist/codebuddy-lite-wb.mjs (TUI stripped) instead of dist/codebuddy
   const cliRoot = path.resolve(path.dirname(cliPath), '..');
   const liteBundlePath = path.join(cliRoot, 'dist', 'codebuddy-lite-wb.mjs');
   const standardBundleJs = path.join(cliRoot, 'dist', 'codebuddy.js');
@@ -35,12 +111,16 @@ function inspectCandidateCli(cliPath: string, source: string): WorkBuddyBinaryIn
 
   const envConfigDir = process.env.CORTEX_HANDS_WORKBUDDY_CONFIG_DIR;
   const defaultWbConfig = path.join(os.homedir(), '.workbuddy');
-  const configDir = envConfigDir || (fs.existsSync(defaultWbConfig) ? defaultWbConfig : undefined);
+  // Only force .workbuddy config dir for desktop-bundled WorkBuddy or explicit override;
+  // standalone `@tencent-ai/codebuddy-code` uses its own ~/.codebuddy login cleanly.
+  const configDir =
+    envConfigDir || (isDesktopBundled && fs.existsSync(defaultWbConfig) ? defaultWbConfig : undefined);
 
   return {
     cliPath,
     isNodeScript,
     forceLiteWbBundle,
+    supportsInteractiveTui: !forceLiteWbBundle,
     configDir,
     source,
   };
@@ -67,7 +147,6 @@ async function discoverWindowsInstallDirs(): Promise<string[]> {
   if (process.platform !== 'win32') return [];
   const dirs = new Set<string>();
 
-  // 1. Common direct install paths across drives
   const localAppData = process.env.LOCALAPPDATA ?? '';
   const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files';
   const guesses = [
@@ -84,7 +163,6 @@ async function discoverWindowsInstallDirs(): Promise<string[]> {
     if (g && fs.existsSync(g)) dirs.add(g);
   }
 
-  // 2. Windows Uninstall registry lookup (read-only)
   try {
     const psScript = [
       "$paths = @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')",
@@ -116,11 +194,22 @@ async function discoverPathBinary(): Promise<string | null> {
         windowsHide: true,
         timeout: 3000,
       });
-      const first = stdout
+      const candidates = stdout
         .split(/\r?\n/)
         .map((s) => s.trim())
-        .find(Boolean);
-      if (first && fs.existsSync(first)) return first;
+        .filter((s) => s && fs.existsSync(s));
+
+      if (candidates.length === 0) continue;
+
+      if (process.platform === 'win32') {
+        // Prefer .exe or .cmd over POSIX shell shims on Windows
+        const preferred =
+          candidates.find((c) => c.toLowerCase().endsWith('.exe')) ??
+          candidates.find((c) => c.toLowerCase().endsWith('.cmd')) ??
+          candidates[0]!;
+        return preferred;
+      }
+      return candidates[0]!;
     } catch {
       // Not on PATH
     }
@@ -129,28 +218,37 @@ async function discoverPathBinary(): Promise<string | null> {
 }
 
 /**
- * Automatically locates the official WorkBuddy / CodeBuddy CLI across Windows, macOS, and Linux.
+ * Automatically locates the official CodeBuddy / WorkBuddy CLI across Windows, macOS, and Linux.
+ * Prefers full standalone `@tencent-ai/codebuddy-code` (supports interactive `/login` + headless)
+ * and falls back to WorkBuddy Desktop's bundled CLI (including 5.11.3 `lite-wb` bundle).
  */
 export async function discoverWorkBuddyCli(): Promise<WorkBuddyBinaryInfo | null> {
   // Priority 1: Explicit environment variable
   const explicit = process.env.CORTEX_HANDS_WORKBUDDY_CLI || process.env.WB_CLI;
   if (explicit) {
-    const info = inspectCandidateCli(explicit, 'env:CORTEX_HANDS_WORKBUDDY_CLI');
+    const info = inspectCandidateCli(explicit, 'env:CORTEX_HANDS_WORKBUDDY_CLI', false);
     if (info) return info;
   }
 
-  // Priority 2: Windows Desktop installation (registry + common drives)
+  // Priority 2: Official full standalone CLI on PATH (`@tencent-ai/codebuddy-code`)
+  const onPath = await discoverPathBinary();
+  if (onPath) {
+    const info = inspectCandidateCli(onPath, 'standalone-cli:PATH', false);
+    if (info) return info;
+  }
+
+  // Priority 3: Windows Desktop installation (registry + common drives)
   if (process.platform === 'win32') {
     const winDirs = await discoverWindowsInstallDirs();
     for (const dir of winDirs) {
       for (const candidate of cliFromDesktopDir(dir)) {
-        const info = inspectCandidateCli(candidate, `windows-desktop:${dir}`);
+        const info = inspectCandidateCli(candidate, `windows-desktop:${dir}`, true);
         if (info) return info;
       }
     }
   }
 
-  // Priority 3: macOS Desktop app bundle
+  // Priority 4: macOS Desktop app bundle
   if (process.platform === 'darwin') {
     const macApps = [
       '/Applications/WorkBuddy.app',
@@ -158,16 +256,10 @@ export async function discoverWorkBuddyCli(): Promise<WorkBuddyBinaryInfo | null
     ];
     for (const appDir of macApps) {
       for (const candidate of cliFromDesktopDir(appDir)) {
-        const info = inspectCandidateCli(candidate, `macos-app:${appDir}`);
+        const info = inspectCandidateCli(candidate, `macos-app:${appDir}`, true);
         if (info) return info;
       }
     }
-  }
-
-  // Priority 4: Standalone CLI on PATH
-  const onPath = await discoverPathBinary();
-  if (onPath) {
-    return inspectCandidateCli(onPath, 'system-path');
   }
 
   return null;

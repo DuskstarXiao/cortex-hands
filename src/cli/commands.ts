@@ -86,12 +86,24 @@ export async function runDoctorCommand(): Promise<number> {
 export async function runLoginWorkBuddyCommand(): Promise<number> {
   const info = await discoverWorkBuddyCli();
   if (!info) {
-    console.error('WorkBuddy CLI not found. Install WorkBuddy Desktop or set CORTEX_HANDS_WORKBUDDY_CLI.');
+    console.error('WorkBuddy / CodeBuddy CLI not found.');
+    console.error('Install the official full CLI with:\n  npm install -g @tencent-ai/codebuddy-code');
     return 1;
   }
 
-  console.log(`Launching interactive WorkBuddy CLI from: ${info.cliPath}`);
-  console.log('Inside the prompt, type `/login` to authenticate once, then `/exit` when done.\n');
+  if (!info.supportsInteractiveTui) {
+    console.log(`\nDetected headless-only WorkBuddy Desktop bundle at:\n  ${info.cliPath}\n`);
+    console.log(
+      'WorkBuddy Desktop 5.11.3+ strips the interactive TUI (`codebuddy-lite-wb.mjs`), so it cannot open an interactive `/login` prompt.',
+    );
+    console.log('\nInstall Tencent\'s official full CodeBuddy CLI once (same account & quota):');
+    console.log('  npm install -g @tencent-ai/codebuddy-code');
+    console.log('\nThen run `codebuddy` (or `cortex-hands login-workbuddy`) to complete browser login.');
+    return 1;
+  }
+
+  console.log(`Launching interactive CodeBuddy / WorkBuddy CLI from:\n  ${info.cliPath}`);
+  console.log('Follow the login prompt (or type `/login`), then `/exit` once signed in.\n');
 
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (info.forceLiteWbBundle) env.CODEBUDDY_FORCE_LITE_WB_BUNDLE = '1';
@@ -104,11 +116,11 @@ export async function runLoginWorkBuddyCommand(): Promise<number> {
     const child = spawn(command, args, {
       stdio: 'inherit',
       env,
-      shell: false,
+      shell: !info.isNodeScript && process.platform === 'win32' && command.toLowerCase().endsWith('.cmd'),
     });
     child.on('close', (code) => resolve(code ?? 0));
     child.on('error', (err) => {
-      console.error(`Failed to launch WorkBuddy CLI: ${err.message}`);
+      console.error(`Failed to launch CLI: ${err.message}`);
       resolve(1);
     });
   });

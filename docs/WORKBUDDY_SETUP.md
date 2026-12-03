@@ -32,20 +32,20 @@ CortexHands handles two Windows-specific quirks automatically:
 
 ## 3. Signing In for Headless CLI Execution
 
-If `dispatch_task` reports:
-> `Authentication required. Please use /login command to sign in to your account`
-
-Run the built-in helper once:
+WorkBuddy Desktop `5.11.3+` bundles the stripped headless-only `codebuddy-lite-wb.mjs` (interactive TUI removed), so if headless calls report `Authentication required`, install Tencent's official full CLI once (shares the same Tencent Cloud / WorkBuddy account & quota):
 
 ```bash
-node dist/index.js login-workbuddy
+npm install -g @tencent-ai/codebuddy-code
 ```
 
-Inside the interactive WorkBuddy CLI prompt:
-1. Type `/login` and complete sign-in.
-2. Type `/exit` to return to your shell.
+Then launch interactive login once:
 
-After signing in once, headless execution via CortexHands will work automatically.
+```bash
+codebuddy
+# or: node dist/index.js login-workbuddy
+```
+
+Select your region (Chinese Site / International Site), complete browser sign-in, and type `/exit`. CortexHands automatically detects and prioritizes the full standalone CLI on PATH, unwrapping Windows `.cmd` shims cleanly.
 
 ---
 
