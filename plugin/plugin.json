@@ -1,0 +1,18 @@
+{
+  "name": "cortex-hands",
+  "displayName": "CortexHands",
+  "version": "0.2.0",
+  "author": {
+    "name": "DuskstarXiao",
+    "url": "https://github.com/DuskstarXiao"
+  },
+  "homepage": "https://github.com/DuskstarXiao/cortex-hands",
+  "repository": "https://github.com/DuskstarXiao/cortex-hands",
+  "description": "Heterogeneous multi-agent orchestrator: Antigravity plans and reviews while WorkBuddy or cheap CLI agents implement changes inside isolated Git worktrees with automated quality gates.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Plan this feature and delegate implementation to WorkBuddy in an isolated worktree",
+    "Review the latest CortexHands diff packet and request rework if tests fail",
+    "Show my CortexHands token-savings and quality-gate telemetry report"
+  ]
+}

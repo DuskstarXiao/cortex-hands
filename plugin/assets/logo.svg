@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="url(#bg)" stroke="#38BDF8" stroke-width="3"/>
+  <!-- Top brain / planner node -->
+  <circle cx="64" cy="40" r="14" fill="url(#accent)"/>
+  <circle cx="64" cy="40" r="6" fill="#0F172A"/>
+  <!-- Branching worktree lines -->
+  <path d="M64 54 L64 68 M64 68 L40 84 M64 68 L88 84" stroke="#94A3B8" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <!-- Left & right worker hand nodes -->
+  <circle cx="40" cy="88" r="10" fill="#22C55E"/>
+  <path d="M36 88 L39 91 L45 84" stroke="#0F172A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="88" cy="88" r="10" fill="#F59E0B"/>
+  <path d="M84 88 L92 88 M88 84 L88 92" stroke="#0F172A" stroke-width="3" stroke-linecap="round" fill="none"/>
+</svg>

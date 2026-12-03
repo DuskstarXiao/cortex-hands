@@ -1,0 +1,63 @@
+{
+  "name": "cortex-hands",
+  "version": "0.2.0",
+  "description": "Heterogeneous multi-agent MCP orchestrator: let frontier AI models (Antigravity / Claude Code / Codex) plan & review while cheap CLI/API agents (WorkBuddy / DeepSeek / Ollama / OpenCode) execute in isolated Git worktrees.",
+  "author": "DuskstarXiao",
+  "homepage": "https://github.com/DuskstarXiao/cortex-hands#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DuskstarXiao/cortex-hands.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DuskstarXiao/cortex-hands/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "antigravity",
+    "workbuddy",
+    "codebuddy",
+    "multi-agent",
+    "orchestrator",
+    "git-worktree",
+    "code-review",
+    "ai-coding"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "cortex-hands": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "plugin",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "serve": "node dist/index.js serve",
+    "doctor": "node dist/index.js doctor"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  }
+}

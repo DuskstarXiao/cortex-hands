@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cortex-hands": {
+      "command": "npx",
+      "args": ["-y", "cortex-hands", "serve"]
+    }
+  }
+}
