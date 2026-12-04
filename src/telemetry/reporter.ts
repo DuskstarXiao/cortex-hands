@@ -19,12 +19,18 @@ function isInRange(isoDate: string, range: TelemetryRange, now: Date): boolean {
 }
 
 /**
- * Computes transparent, auditable cost-savings and quality-gate telemetry across tasks.
+ * Computes honest, auditable cost-savings and quality-gate telemetry across tasks.
  *
- * Estimation formula (intentionally conservative & transparent):
- * - Offloaded worker token load ~= reported worker (input + output tokens), OR rawOutputChars / 4.
- * - Planner review cost ~= reviewPacketChars / 4 (the compressed diff + gate summary returned to planner).
- * - Net estimated planner tokens saved = max(0, offloadedTokens - reviewTokens).
+ * Key rigor safeguards:
+ * 1. `--resume` deduplication: CLI tools such as WorkBuddy report cumulative token totals
+ *    when resuming the same sessionId. We compute per-round deltas so resumed rounds are never
+ *    double-counted.
+ * 2. Prompt-cache separation: `cacheReadTokens` are separated from uncached input tokens so
+ *    estimated planner savings are conservative and never inflated by cache hits.
+ * 3. Estimation formula:
+ *    offloadedWorkTokens = uncachedInputTokens + outputTokens (or rawChars / 4 if unreported)
+ *    plannerReviewTokens = reviewPacketChars / 4
+ *    estimatedPlannerTokensSaved = max(0, offloadedWorkTokens - plannerReviewTokens)
  */
 export function buildTelemetrySummary(
   tasks: TaskRecord[],
@@ -42,12 +48,17 @@ export function buildTelemetrySummary(
   let totalWorkerDurationMs = 0;
   let totalWorkerRawChars = 0;
   let totalReviewPacketChars = 0;
+  let totalWorkerUncachedInputTokens = 0;
+  let totalWorkerCacheReadTokens = 0;
+  let totalWorkerOutputTokens = 0;
+  let totalWorkerCostUsd = 0;
   let estimatedOffloadedTokens = 0;
   let scopeViolationsCaught = 0;
   let gateFailuresCaught = 0;
   let circuitBreakersTriggered = 0;
 
   const byWorker: TelemetrySummary['byWorker'] = {};
+  const workerModelSets = new Map<string, Set<string>>();
 
   for (const task of filtered) {
     if (task.status === 'COMPLETED') {
@@ -68,12 +79,26 @@ export function buildTelemetrySummary(
 
     let workerEntry = byWorker[task.worker];
     if (!workerEntry) {
-      workerEntry = { tasks: 0, completed: 0, totalRounds: 0, totalDurationMs: 0 };
+      workerEntry = {
+        tasks: 0,
+        completed: 0,
+        totalRounds: 0,
+        totalDurationMs: 0,
+        totalCostUsd: 0,
+        models: [],
+      };
       byWorker[task.worker] = workerEntry;
+      workerModelSets.set(task.worker, new Set<string>());
     }
     workerEntry.tasks += 1;
     if (task.status === 'COMPLETED') workerEntry.completed += 1;
     workerEntry.totalRounds += task.rounds.length;
+
+    // Track last cumulative totals per sessionId inside this task to deduplicate --resume runs
+    const prevBySession = new Map<
+      string,
+      { input: number; cache: number; output: number; cost: number }
+    >();
 
     for (const round of task.rounds) {
       const roundDuration =
@@ -84,14 +109,51 @@ export function buildTelemetrySummary(
       totalWorkerDurationMs += roundDuration;
       workerEntry.totalDurationMs += roundDuration;
 
+      if (round.usage?.model) {
+        workerModelSets.get(task.worker)!.add(round.usage.model);
+      }
+
       const rawChars = round.rawOutputChars + (round.gateReport?.rawOutputChars ?? 0);
       const packetChars = round.gateReport?.compressedPacketChars ?? round.assistantSummary.length;
       totalWorkerRawChars += rawChars;
       totalReviewPacketChars += packetChars;
 
-      const reportedTokens =
-        (round.usage?.inputTokens ?? 0) + (round.usage?.outputTokens ?? 0);
-      estimatedOffloadedTokens += reportedTokens > 0 ? reportedTokens : Math.ceil(rawChars / 4);
+      const rawInput = round.usage?.inputTokens ?? 0;
+      const rawCache = round.usage?.cacheReadTokens ?? 0;
+      const rawOutput = round.usage?.outputTokens ?? 0;
+      const rawCost = round.usage?.totalCostUsd ?? 0;
+
+      let deltaInput = rawInput;
+      let deltaCache = rawCache;
+      let deltaOutput = rawOutput;
+      let deltaCost = rawCost;
+
+      if (round.sessionId && (rawInput > 0 || rawOutput > 0)) {
+        const prev = prevBySession.get(round.sessionId);
+        if (prev && rawInput >= prev.input && rawOutput >= prev.output) {
+          deltaInput = rawInput - prev.input;
+          deltaCache = Math.max(0, rawCache - prev.cache);
+          deltaOutput = rawOutput - prev.output;
+          deltaCost = Math.max(0, rawCost - prev.cost);
+        }
+        prevBySession.set(round.sessionId, {
+          input: rawInput,
+          cache: rawCache,
+          output: rawOutput,
+          cost: rawCost,
+        });
+      }
+
+      const uncachedInput = Math.max(0, deltaInput - deltaCache);
+      totalWorkerUncachedInputTokens += uncachedInput;
+      totalWorkerCacheReadTokens += deltaCache;
+      totalWorkerOutputTokens += deltaOutput;
+      totalWorkerCostUsd += deltaCost;
+      workerEntry.totalCostUsd += deltaCost;
+
+      const reportedNonCacheTokens = uncachedInput + deltaOutput;
+      estimatedOffloadedTokens +=
+        reportedNonCacheTokens > 0 ? reportedNonCacheTokens : Math.ceil(rawChars / 4);
 
       if (round.gateReport) {
         scopeViolationsCaught += round.gateReport.scopeViolations.length;
@@ -100,6 +162,12 @@ export function buildTelemetrySummary(
         }
       }
     }
+  }
+
+  for (const [workerName, modelSet] of workerModelSets.entries()) {
+    byWorker[workerName]!.models = Array.from(modelSet).sort();
+    byWorker[workerName]!.totalCostUsd =
+      Math.round(byWorker[workerName]!.totalCostUsd * 10000) / 10000;
   }
 
   const firstPassApprovalRate =
@@ -118,6 +186,7 @@ export function buildTelemetrySummary(
 
   const plannerReviewTokens = Math.ceil(totalReviewPacketChars / 4);
   const estimatedPlannerTokensSaved = Math.max(0, estimatedOffloadedTokens - plannerReviewTokens);
+  totalWorkerCostUsd = Math.round(totalWorkerCostUsd * 10000) / 10000;
 
   return {
     range,
@@ -133,6 +202,10 @@ export function buildTelemetrySummary(
     totalWorkerRawChars,
     totalReviewPacketChars,
     contextCompressionPercent,
+    totalWorkerUncachedInputTokens,
+    totalWorkerCacheReadTokens,
+    totalWorkerOutputTokens,
+    totalWorkerCostUsd,
     estimatedPlannerTokensSaved,
     scopeViolationsCaught,
     gateFailuresCaught,
@@ -150,8 +223,11 @@ export function formatTelemetryMarkdown(summary: TelemetrySummary): string {
     `| Total Tasks | ${summary.totalTasks} (Completed: ${summary.completedTasks}, Active: ${summary.activeTasks}, Aborted: ${summary.abortedTasks}, Failed: ${summary.failedTasks}) |`,
     `| First-Pass Approval Rate | ${summary.firstPassApprovalRate}% |`,
     `| Avg Rounds / Completed Task | ${summary.averageRoundsPerCompletedTask} |`,
-    `| Context Compression Ratio | ${summary.contextCompressionPercent}% (${summary.totalWorkerRawChars} raw chars -> ${summary.totalReviewPacketChars} review chars) |`,
-    `| Est. Planner Tokens Saved | ~${summary.estimatedPlannerTokensSaved.toLocaleString('en-US')} tokens |`,
+    `| Context Compression Ratio | ${summary.contextCompressionPercent}% (${summary.totalWorkerRawChars.toLocaleString('en-US')} raw chars -> ${summary.totalReviewPacketChars.toLocaleString('en-US')} review chars) |`,
+    `| Worker New (Uncached) Tokens | ${summary.totalWorkerUncachedInputTokens.toLocaleString('en-US')} in + ${summary.totalWorkerOutputTokens.toLocaleString('en-US')} out |`,
+    `| Worker Prompt Cache Hits | ${summary.totalWorkerCacheReadTokens.toLocaleString('en-US')} tokens (excluded from savings) |`,
+    `| Est. Planner Tokens Saved | ~${summary.estimatedPlannerTokensSaved.toLocaleString('en-US')} tokens (cache-deduped & resume-deduped) |`,
+    `| Worker Reported Cost | $${summary.totalWorkerCostUsd.toFixed(4)} |`,
     `| Scope Violations Intercepted | ${summary.scopeViolationsCaught} |`,
     `| Automated Gate Failures Caught | ${summary.gateFailuresCaught} |`,
     `| Circuit Breakers Triggered | ${summary.circuitBreakersTriggered} |`,
@@ -160,18 +236,24 @@ export function formatTelemetryMarkdown(summary: TelemetrySummary): string {
 
   const workerNames = Object.keys(summary.byWorker);
   if (workerNames.length > 0) {
-    lines.push('', '## Breakdown By Worker', '', '| Worker | Tasks | Completed | Rounds | Time |', '| :--- | :--- | :--- | :--- | :--- |');
+    lines.push(
+      '',
+      '## Breakdown By Worker',
+      '',
+      '| Worker | Models | Tasks | Completed | Rounds | Cost | Time |',
+      '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+    );
     for (const name of workerNames) {
       const w = summary.byWorker[name]!;
       lines.push(
-        `| ${name} | ${w.tasks} | ${w.completed} | ${w.totalRounds} | ${(w.totalDurationMs / 1000).toFixed(1)}s |`,
+        `| ${name} | ${w.models.join(', ') || 'n/a'} | ${w.tasks} | ${w.completed} | ${w.totalRounds} | $${w.totalCostUsd.toFixed(4)} | ${(w.totalDurationMs / 1000).toFixed(1)}s |`,
       );
     }
   }
 
   lines.push(
     '',
-    '> *Note: Estimated planner tokens saved compares offloaded worker token/character volume against the compressed review packets returned to the planner.*',
+    '> *Methodology: Resumed CLI sessions are deduplicated per round, and prompt-cache hits are excluded so planner savings remain strictly conservative.*',
   );
   return lines.join('\n');
 }

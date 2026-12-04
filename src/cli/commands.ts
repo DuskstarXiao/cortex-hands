@@ -71,11 +71,11 @@ export async function runDoctorCommand(): Promise<number> {
     `  [${agyInstalled ? 'OK' : 'INFO'}] Antigravity Plugin: ${agyInstalled ? `installed at ${agyPluginDir}` : 'not installed yet (run `cortex-hands init --target antigravity`)'}`,
   );
 
-  // 5. WorkBuddy login reminder
+  // 5. WorkBuddy login & daily credit reminder
   const wb = detections.find((d) => d.name === 'workbuddy');
   if (wb?.available) {
     console.log(
-      '\nTip: If headless WorkBuddy reports "Authentication required", run:\n  cortex-hands login-workbuddy\nand sign in with `/login` once.',
+      '\nTip: If headless WorkBuddy reports "Authentication required", run:\n  cortex-hands login-workbuddy\nand sign in once. Remember to claim your official daily free credits inside the WorkBuddy app when needed.',
     );
   }
 

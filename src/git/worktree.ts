@@ -30,6 +30,8 @@ export interface MergeResult {
   mergedCommit?: string;
   patchFilePath?: string;
   changedFileCount: number;
+  stashApplied?: boolean;
+  stashWarning?: string;
 }
 
 export async function runGit(
@@ -280,6 +282,7 @@ export class WorktreeManager {
     strategy: MergeStrategy,
     commitMessage: string,
     taskId: string,
+    autoStash = false,
   ): Promise<MergeResult> {
     if (!fs.existsSync(worktreePath)) {
       throw new Error(`Worktree path no longer exists: ${worktreePath}`);
@@ -320,19 +323,32 @@ export class WorktreeManager {
       return { patchFilePath, changedFileCount: changedFileList.length };
     }
 
-    // 3. Protect user's uncommitted work in main repository
+    // 3. Protect user's uncommitted work in main repository (optionally via auto-stash)
     const mainStatus = await runGit(repoRoot, ['status', '--porcelain']);
+    let stashed = false;
+    const stashMessage = `cortex-hands-autostash-${taskId}`;
     if (mainStatus.stdout.trim().length > 0) {
-      throw new Error(
-        'Main repository has uncommitted changes. Commit/stash them first, or use mergeStrategy="patch-only" to avoid overwriting local work.',
-      );
+      if (!autoStash) {
+        throw new Error(
+          'Main repository has uncommitted changes. Commit/stash them first, pass autoStash=true, or use mergeStrategy="patch-only" to avoid overwriting local work.',
+        );
+      }
+      await runGit(repoRoot, ['stash', 'push', '--include-untracked', '-m', stashMessage]);
+      stashed = true;
     }
+
+    const restoreStashOnFailure = async () => {
+      if (stashed) {
+        await runGit(repoRoot, ['stash', 'pop'], true);
+      }
+    };
 
     // 4. Merge into current main HEAD with automatic conflict rollback
     if (strategy === 'squash') {
       const mergeRes = await runGit(repoRoot, ['merge', '--squash', branch], true);
       if (mergeRes.exitCode !== 0) {
         await runGit(repoRoot, ['reset', '--hard', 'HEAD'], true);
+        await restoreStashOnFailure();
         throw new Error(
           `Squash merge conflict detected; main branch was cleanly restored. Details:\n${mergeRes.stdout}\n${mergeRes.stderr}`,
         );
@@ -364,6 +380,7 @@ export class WorktreeManager {
       );
       if (mergeRes.exitCode !== 0) {
         await runGit(repoRoot, ['merge', '--abort'], true);
+        await restoreStashOnFailure();
         throw new Error(
           `Merge conflict detected; main branch was cleanly restored. Details:\n${mergeRes.stdout}\n${mergeRes.stderr}`,
         );
@@ -374,7 +391,21 @@ export class WorktreeManager {
     const mergedCommit = headRes.stdout.trim();
 
     await this.removeWorktree(repoRoot, worktreePath, branch);
-    return { mergedCommit, changedFileCount: changedFileList.length };
+
+    let stashWarning: string | undefined;
+    if (stashed) {
+      const popRes = await runGit(repoRoot, ['stash', 'pop'], true);
+      if (popRes.exitCode !== 0) {
+        stashWarning = `Merged successfully, but restoring auto-stash "${stashMessage}" hit a conflict. Your changes remain safely saved in \`git stash list\`.`;
+      }
+    }
+
+    return {
+      mergedCommit,
+      changedFileCount: changedFileList.length,
+      ...(stashed ? { stashApplied: !stashWarning } : {}),
+      ...(stashWarning ? { stashWarning } : {}),
+    };
   }
 
   async removeWorktree(repoRoot: string, worktreePath: string, branch: string): Promise<void> {

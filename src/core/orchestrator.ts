@@ -656,6 +656,7 @@ export class Orchestrator {
         strategy,
         commitMsg,
         task.id,
+        input.autoStash ?? false,
       );
 
       task.status = 'COMPLETED';

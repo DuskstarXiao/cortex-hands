@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { WorkerDetectionResult } from '../types.js';
+import { checkCommandSafety } from '../process/command-guard.js';
 import { globalProcessRegistry, killProcessTree } from '../process/kill-tree.js';
 import type {
   WorkerAdapter,
@@ -315,7 +316,10 @@ export class OpenAICompatibleAdapter implements WorkerAdapter {
 
       if (name === 'run_command') {
         const cmd = String(args.command ?? '').trim();
-        if (!cmd) return 'Empty command.';
+        const check = checkCommandSafety(cmd);
+        if (!check.allowed) {
+          return `Blocked unsafe command: ${check.reason}`;
+        }
         return await runSandboxCommand(taskId, worktreePath, cmd);
       }
 

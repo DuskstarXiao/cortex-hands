@@ -234,9 +234,9 @@ async function loadOverview() {
   ).join('');
 
   document.getElementById('kpis').innerHTML = [
-    ['Est. Planner Tokens Saved', '~' + Number(s.estimatedPlannerTokensSaved).toLocaleString(), 'Offloaded to cheap workers'],
     ['Context Compression', s.contextCompressionPercent + '%', s.totalWorkerRawChars.toLocaleString() + ' -> ' + s.totalReviewPacketChars.toLocaleString() + ' chars'],
-    ['First-Pass Approval', s.firstPassApprovalRate + '%', 'Avg ' + s.averageRoundsPerCompletedTask + ' rounds / completed task'],
+    ['Est. Planner Tokens Saved', '~' + Number(s.estimatedPlannerTokensSaved).toLocaleString(), 'Cache-deduped & resume-deduped'],
+    ['Worker New / Cache Tokens', Number((s.totalWorkerUncachedInputTokens || 0) + (s.totalWorkerOutputTokens || 0)).toLocaleString(), 'Cache hits: ' + Number(s.totalWorkerCacheReadTokens || 0).toLocaleString() + ' · Cost $' + Number(s.totalWorkerCostUsd || 0).toFixed(4)],
     ['Safety Interceptions', (s.scopeViolationsCaught + s.gateFailuresCaught), 'Scope: ' + s.scopeViolationsCaught + ' | Gate: ' + s.gateFailuresCaught + ' | Breakers: ' + s.circuitBreakersTriggered],
     ['Tasks', s.totalTasks, 'Done ' + s.completedTasks + ' · Active ' + s.activeTasks + ' · Aborted ' + s.abortedTasks]
   ].map(([label, val, sub]) =>

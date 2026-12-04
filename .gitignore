@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 .cortex-hands/
+src/mcp-app/generated-html.ts
 *.log
 .DS_Store
 Thumbs.db

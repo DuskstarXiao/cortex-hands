@@ -1,6 +1,6 @@
 {
   "name": "cortex-hands",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Heterogeneous multi-agent MCP orchestrator: let frontier AI models (Antigravity / Claude Code / Codex) plan & review while cheap CLI/API agents (WorkBuddy / DeepSeek / Ollama / OpenCode) execute in isolated Git worktrees.",
   "author": "DuskstarXiao",
   "homepage": "https://github.com/DuskstarXiao/cortex-hands#readme",
@@ -35,27 +35,33 @@
   "files": [
     "dist",
     "plugin",
+    "docs/assets",
     "README.md",
-    "README.zh-CN.md",
+    "README.en.md",
     "LICENSE"
   ],
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsup",
-    "typecheck": "tsc --noEmit",
+    "build:app": "node scripts/build-mcp-app.mjs",
+    "build": "npm run build:app && tsup",
+    "typecheck": "npm run build:app && tsc --noEmit",
+    "pretest": "npm run build:app",
     "test": "vitest run",
     "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test",
     "serve": "node dist/index.js serve",
     "doctor": "node dist/index.js doctor"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.1",
-    "zod": "^3.24.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.1.0",
     "@types/node": "^22.15.0",
+    "esbuild": "^0.28.2",
     "tsup": "^8.4.0",
     "typescript": "^5.8.3",
     "vitest": "^3.1.2"

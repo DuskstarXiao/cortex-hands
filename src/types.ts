@@ -187,6 +187,7 @@ export interface ApproveTaskInput {
   mergeStrategy?: MergeStrategy;
   commitMessage?: string;
   forceWithoutGatePass?: boolean;
+  autoStash?: boolean;
 }
 
 export interface ReviewPacket {
@@ -232,6 +233,10 @@ export interface TelemetrySummary {
   totalWorkerRawChars: number;
   totalReviewPacketChars: number;
   contextCompressionPercent: number;
+  totalWorkerUncachedInputTokens: number;
+  totalWorkerCacheReadTokens: number;
+  totalWorkerOutputTokens: number;
+  totalWorkerCostUsd: number;
   estimatedPlannerTokensSaved: number;
   scopeViolationsCaught: number;
   gateFailuresCaught: number;
@@ -243,6 +248,8 @@ export interface TelemetrySummary {
       completed: number;
       totalRounds: number;
       totalDurationMs: number;
+      totalCostUsd: number;
+      models: string[];
     }
   >;
 }

@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('MCP Server JSON-RPC protocol integration', () => {
-  it('registers all 9 tools and completes full dispatch -> merge -> telemetry flow over MCP', async () => {
+  it('registers all 11 tools and completes full dispatch -> merge -> telemetry flow over MCP', async () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-hands-mcp-'));
     tempDirs.push(base);
     const repoDir = path.join(base, 'repo');
@@ -52,6 +52,7 @@ describe('MCP Server JSON-RPC protocol integration', () => {
       const toolNames = listed.tools.map((t) => t.name).sort();
       expect(toolNames).toEqual([
         'abort_task',
+        'app_get_overview',
         'approve_and_merge',
         'dispatch_batch',
         'dispatch_task',
@@ -59,6 +60,7 @@ describe('MCP Server JSON-RPC protocol integration', () => {
         'get_task_status',
         'get_telemetry_report',
         'list_tasks',
+        'open_control_plane',
         'request_rework',
       ]);
 
