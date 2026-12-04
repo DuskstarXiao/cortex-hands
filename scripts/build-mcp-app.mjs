@@ -60,6 +60,7 @@ const html = `<!DOCTYPE html>
   .btn-ok { border-color: var(--color-border-success, #22c55e); color: var(--color-text-success, #4ade80); font-weight: 600; }
   .btn-warn { border-color: var(--color-border-warning, #f59e0b); color: var(--color-text-warning, #fbbf24); font-weight: 600; }
   .btn-bad { border-color: var(--color-border-danger, #ef4444); color: var(--color-text-danger, #f87171); }
+  .lang-btn { border-color: var(--color-border-info, #38bdf8); color: var(--color-text-info, #38bdf8); font-weight: 600; }
   .pill {
     display: inline-block;
     padding: 2px 8px;
